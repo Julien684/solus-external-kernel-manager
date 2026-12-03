@@ -31,7 +31,7 @@ OUT_DIR = Path(sys.argv[2]) if len(sys.argv) > 2 else SRC_DIR
 
 PACKAGE_NAME   = "solus-external-kernel-manager"
 VERSION        = "0.2.0"
-RELEASE        = 23
+RELEASE        = 24
 DIST_RELEASE   = 1
 ARCH           = "x86_64"
 DIST_NAME      = "Solus"
@@ -83,13 +83,15 @@ OUT_FILENAME = f"{PACKAGE_NAME}-{VERSION}-{RELEASE}-{DIST_RELEASE}-{ARCH}.eopkg"
 # French metadata — accents preserved in UTF-8 (must NOT pass through the
 # ASCII-replacing helper `a()`).
 _FR_SUMMARY = ("Gestionnaire graphique (Qt6) des noyaux externes "
-               "(CachyOS, Zen, Liquorix) + compilation depuis kernel.org pour "
+               "(CachyOS, CachyOS EAC, Zen, Liquorix) + compilation depuis kernel.org pour "
                "Solus - experimental")
 _FR_DESCRIPTION = """solus-external-kernel-manager est un petit gestionnaire graphique
-(Qt6) qui installe des noyaux externes sur une distribution Solus. Trois
+(Qt6) qui installe des noyaux externes sur une distribution Solus. Quatre
 fournisseurs sont pris en charge, chacun dans son onglet : CachyOS (depot
 CachyOS, generation x86_64_v4 avec repli sur l'ancienne generation),
-Zen (depot Arch extra) et Liquorix (liquorix.net). L'application lit la base
+CachyOS EAC (linux-cachyos-eac, configure pour Easy Anti-Cheat, generation
+x86_64/cachyos), Zen (depot Arch extra) et Liquorix (liquorix.net).
+L'application lit la base
 du depot, liste les noyaux disponibles, telecharge le paquet .pkg.tar.zst
 avec verification SHA256, puis installe modules, vmlinuz, initrd (dracut)
 et l'entree de boot systemd-boot/clr-boot-manager. La structure interne du
@@ -203,11 +205,13 @@ def build():
     </Source>
     <Package>
         <Name>{PACKAGE_NAME}</Name>
-        <Summary xml:lang="en">{a("Graphical Qt6 manager to install external kernels (CachyOS, Zen, Liquorix) on Solus - experimental")}</Summary>
+        <Summary xml:lang="en">{a("Graphical Qt6 manager to install external kernels (CachyOS, CachyOS EAC, Zen, Liquorix) on Solus - experimental")}</Summary>
         <Description xml:lang="en">{a("""solus-external-kernel-manager is a small graphical Qt6 manager that
-installs external kernels on a Solus distribution. Three providers are
+installs external kernels on a Solus distribution. Four providers are
 supported, each in its own tab: CachyOS (CachyOS repository, x86_64_v4
-generation with fallback to the previous one), Zen (Arch extra repository)
+generation with fallback to the previous one), CachyOS EAC
+(linux-cachyos-eac, configured for Easy Anti-Cheat, x86_64/cachyos
+generation), Zen (Arch extra repository)
 and Liquorix (liquorix.net). The application reads the repository database,
 lists the available kernels, downloads the .pkg.tar.zst package with SHA256
 verification, then installs the modules, vmlinuz, initrd (dracut) and the
@@ -221,6 +225,13 @@ or Liquorix.""")}</Description>
         <PartOf>{PART_OF}</PartOf>
         <License>GPL-3.0-or-later</License>
 {deps_xml}        <History>
+            <Update release="24">
+                <Date>{today}</Date>
+                <Version>{VERSION}</Version>
+                <Comment>{PACKAGE_NAME} {VERSION} rel24 : nouvel onglet CachyOS EAC (linux-cachyos-eac, noyau configure pour Easy Anti-Cheat, depot x86_64/cachyos) avec repertoire EFI dedie com.cachyos.eac, livraison CLI --install cachyos-eac</Comment>
+                <Name>{PACKAGER_NAME}</Name>
+                <Email>{PACKAGER_EMAIL}</Email>
+            </Update>
             <Update release="23">
                 <Date>{today}</Date>
                 <Version>{VERSION}</Version>

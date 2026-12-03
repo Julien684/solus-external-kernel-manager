@@ -32,8 +32,8 @@ check $? "cargo build --release"
 BIN=target/release/solus-external-kernel-manager
 [ -x "$BIN" ] || { echo "  ECHEC binaire absent"; exit 1; }
 
-step "Interface : un démarrage par onglet (0..4)"
-for t in 0 1 2 3 4; do
+step "Interface : un démarrage par onglet (0..5)"
+for t in 0 1 2 3 4 5; do
     QT_QPA_PLATFORM=offscreen SEKM_TAB=$t SEKM_SMOKE_MS=800 "$BIN" >"$LOGDIR/tab$t.log" 2>&1
     rc=$?
     check $rc "onglet $t démarre et sort proprement (exit $rc)"

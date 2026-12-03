@@ -30,6 +30,12 @@ use flate2::read::GzDecoder;
 pub enum KernelKind {
     /// Noyau CachyOS (`linux-cachyos`).
     Cachyos,
+    /// Noyau CachyOS EAC (`linux-cachyos-eac`) — configuration dédiée à
+    /// Easy Anti-Cheat (EEVDF + LTO, EAC Linux v2). Même dépôt que CachyOS,
+    /// mais publié uniquement dans la génération `x86_64/cachyos` et sous le
+    /// nom de modules `…-cachyos-eac` (identité distincte du noyau CachyOS
+    /// classique, y compris à version égale).
+    CachyosEac,
     /// Noyau Zen d'Arch Linux (`linux-zen`).
     Zen,
     /// Noyau Liquorix (`linux-lqx`).
@@ -51,6 +57,7 @@ impl KernelKind {
     pub fn label(self) -> &'static str {
         match self {
             KernelKind::Cachyos => "CachyOS",
+            KernelKind::CachyosEac => "CachyOS EAC",
             KernelKind::Zen => "Zen",
             KernelKind::Liquorix => "Liquorix",
             KernelKind::KernelOrg => "kernel.org",
@@ -60,6 +67,7 @@ impl KernelKind {
     pub fn pkg_name(self) -> &'static str {
         match self {
             KernelKind::Cachyos => "linux-cachyos",
+            KernelKind::CachyosEac => "linux-cachyos-eac",
             KernelKind::Zen => "linux-zen",
             KernelKind::Liquorix => "linux-lqx",
             // Pas de paquet : le noyau est compilé depuis les sources.
@@ -70,6 +78,9 @@ impl KernelKind {
     pub fn vendor_dir(self) -> &'static str {
         match self {
             KernelKind::Cachyos => "com.cachyos",
+            // Répertoire distinct : un noyau EAC et un noyau CachyOS de même
+            // version pacman ne doivent jamais écraser les fichiers de l'autre.
+            KernelKind::CachyosEac => "com.cachyos.eac",
             KernelKind::Zen => "com.zen-kernel",
             KernelKind::Liquorix => "com.liquorix",
             KernelKind::KernelOrg => "org.kernel",
@@ -79,6 +90,7 @@ impl KernelKind {
     pub fn boot_title(self) -> &'static str {
         match self {
             KernelKind::Cachyos => "CachyOS",
+            KernelKind::CachyosEac => "CachyOS EAC",
             KernelKind::Zen => "Zen",
             KernelKind::Liquorix => "Liquorix",
             KernelKind::KernelOrg => "Linux (kernel.org)",
@@ -88,6 +100,7 @@ impl KernelKind {
     pub fn from_label(s: &str) -> Option<Self> {
         match s {
             "CachyOS" => Some(KernelKind::Cachyos),
+            "CachyOS EAC" => Some(KernelKind::CachyosEac),
             "Zen" => Some(KernelKind::Zen),
             "Liquorix" => Some(KernelKind::Liquorix),
             "kernel.org" => Some(KernelKind::KernelOrg),
@@ -257,6 +270,7 @@ impl KernelRelease {
 fn repo_base(kind: KernelKind) -> &'static str {
     match kind {
         KernelKind::Cachyos => "https://mirror.cachyos.org/repo",
+        KernelKind::CachyosEac => "https://mirror.cachyos.org/repo",
         KernelKind::Zen => "https://mirror.leaseweb.com/archlinux",
         KernelKind::Liquorix => "https://liquorix.net/archlinux",
         KernelKind::KernelOrg => "",
@@ -267,6 +281,9 @@ fn repo_base(kind: KernelKind) -> &'static str {
 fn repo_subdirs(kind: KernelKind) -> Vec<&'static str> {
     match kind {
         KernelKind::Cachyos => vec!["x86_64_v4/cachyos-v4", "x86_64/cachyos"],
+        // Le noyau EAC n'est publié que dans la génération historique
+        // `x86_64/cachyos` (absent de `x86_64_v4/cachyos-v4`).
+        KernelKind::CachyosEac => vec!["x86_64/cachyos"],
         KernelKind::Zen => vec!["extra/os/x86_64"],
         KernelKind::Liquorix => vec!["liquorix/x86_64"],
         KernelKind::KernelOrg => Vec::new(),
@@ -279,6 +296,7 @@ fn db_name(kind: KernelKind) -> &'static str {
         // CachyOS : la base de la génération `cachyos-v4` (x86_64_v4) se nomme
         // `cachyos-v4.db` ; la génération `cachyos` utilisait `cachyos.db`.
         KernelKind::Cachyos => "cachyos-v4.db",
+        KernelKind::CachyosEac => "cachyos.db",
         KernelKind::Zen => "extra.db",
         KernelKind::Liquorix => "liquorix.db",
         KernelKind::KernelOrg => "",
@@ -508,6 +526,9 @@ pub fn parse_desc(kind: KernelKind, dir_name: &str, desc: &str) -> Option<Kernel
     // depuis l'archive — voir discover_pkg_layout).
     let kernel_version = match kind {
         KernelKind::Cachyos => format!("{}-cachyos", version),
+        // Le noyau EAC se nomme `<pacman>-cachyos-eac` dans /lib/modules
+        // (vérifié sur linux-cachyos-eac-7.3.7-2 → 7.3.7-2-cachyos-eac).
+        KernelKind::CachyosEac => format!("{}-cachyos-eac", version),
         KernelKind::Zen => kernel_version_base,
         KernelKind::Liquorix => format!("{}-lqx", kernel_version_base),
         // kernel.org ne passe jamais par un enregistrement de dépôt
@@ -629,6 +650,22 @@ The Linux kernel provided by CachyOS.
 7.3.0-4
 %"#;
 
+    /// Un enregistrement `desc` réaliste pour CachyOS EAC (génération
+    /// historique `x86_64/cachyos`, format du paquet réel 7.3.7-2).
+    const DESC_CACHYOS_EAC: &str = r#"%FILENAME%
+linux-cachyos-eac-7.3.7-2-x86_64.pkg.tar.zst
+%NAME%
+linux-cachyos-eac
+%DESC%
+The Linux EEVDF + LTO Cachy Sauce Kernel by CachyOS configured for Easy Anti-Cheat Linux v2 kernel and modules
+%CSIZE%
+160741211
+%SHA256SUM%
+174b526188eca1b633d09c625685c72e94bb8a7404959092005246c8ad82513f
+%VERSION%
+7.3.7-2
+%"#;
+
     /// Un enregistrement `desc` réaliste pour Zen (Arch `extra`).
     const DESC_ZEN: &str = r#"%CSIZE%
 175000000
@@ -717,6 +754,27 @@ The Liquorix kernel, low latency for audio/gaming.
     }
 
     #[test]
+    fn parse_desc_cachyos_eac_full() {
+        let k = parse_desc(
+            KernelKind::CachyosEac,
+            "linux-cachyos-eac-7.3.7-2",
+            DESC_CACHYOS_EAC,
+        )
+        .expect("desc cachyos-eac valide");
+        assert_eq!(k.kind, KernelKind::CachyosEac);
+        assert_eq!(k.pkg_name, "linux-cachyos-eac");
+        assert_eq!(k.version, "7.3.7-2");
+        // Nom réel du dossier modules du paquet 7.3.7-2.
+        assert_eq!(k.kernel_version, "7.3.7-2-cachyos-eac");
+        assert_eq!(k.csize, 160_741_211);
+        assert_eq!(k.filename, "linux-cachyos-eac-7.3.7-2-x86_64.pkg.tar.zst");
+        assert_eq!(k.sha256.len(), 64);
+        // Le noyau EAC n'existe que dans la génération `x86_64/cachyos`.
+        assert!(k.url().contains("/x86_64/cachyos/"));
+        assert!(!k.url().contains("cachyos-v4"));
+    }
+
+    #[test]
     fn parse_desc_zen_full() {
         let k = parse_desc(
             KernelKind::Zen,
@@ -759,6 +817,22 @@ The Liquorix kernel, low latency for audio/gaming.
         assert!(
             parse_desc(KernelKind::Liquorix, "linux-cachyos-7.3.0-4", DESC_CACHYOS).is_none()
         );
+        // Un paquet EAC ne doit PAS être retenu pour CachyOS (le nom du
+        // répertoire `linux-cachyos-eac-…` commence bien par `linux-cachyos-` :
+        // c'est %NAME% qui tranche).
+        assert!(
+            parse_desc(
+                KernelKind::Cachyos,
+                "linux-cachyos-eac-7.3.7-2",
+                DESC_CACHYOS_EAC
+            )
+            .is_none()
+        );
+        // …et réciproquement.
+        assert!(
+            parse_desc(KernelKind::CachyosEac, "linux-cachyos-7.3.0-4", DESC_CACHYOS)
+                .is_none()
+        );
     }
 
     #[test]
@@ -799,11 +873,27 @@ The Liquorix kernel, low latency for audio/gaming.
     #[test]
     fn kind_labels() {
         assert_eq!(KernelKind::Cachyos.label(), "CachyOS");
+        assert_eq!(KernelKind::CachyosEac.label(), "CachyOS EAC");
         assert_eq!(KernelKind::Zen.label(), "Zen");
         assert_eq!(KernelKind::Liquorix.label(), "Liquorix");
         assert_eq!(KernelKind::Cachyos.pkg_name(), "linux-cachyos");
+        assert_eq!(KernelKind::CachyosEac.pkg_name(), "linux-cachyos-eac");
         assert_eq!(KernelKind::Zen.pkg_name(), "linux-zen");
         assert_eq!(KernelKind::Liquorix.pkg_name(), "linux-lqx");
+        // Le registre relit le type depuis le libellé : aller-retour complet,
+        // et CachyOS EAC ne doit pas retomber sur CachyOS.
+        assert_eq!(KernelKind::from_label("CachyOS"), Some(KernelKind::Cachyos));
+        assert_eq!(
+            KernelKind::from_label("CachyOS EAC"),
+            Some(KernelKind::CachyosEac)
+        );
+        assert_ne!(
+            KernelKind::from_label("CachyOS EAC"),
+            Some(KernelKind::Cachyos)
+        );
+        // Répertoires EFI distincts pour deux noyaux de même version pacman.
+        assert_eq!(KernelKind::CachyosEac.vendor_dir(), "com.cachyos.eac");
+        assert_eq!(KernelKind::CachyosEac.boot_title(), "CachyOS EAC");
     }
 
     #[test]

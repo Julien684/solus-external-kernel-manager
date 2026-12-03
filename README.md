@@ -10,16 +10,21 @@
 
 **Solus External Kernel Manager** est un petit gestionnaire graphique (Qt6,
 écrit en Rust) qui installe et gère des **noyaux Linux externes** sur une
-distribution **Solus**. Trois fournisseurs sont pris en charge, un par onglet
+distribution **Solus**. Quatre fournisseurs sont pris en charge, un par onglet
 :
 
 | Onglet | Fournisseur | Dépôt source |
 |---|---|---|
 | **CachyOS** | Noyaux CachyOS | `mirror.cachyos.org` (génération `x86_64_v4`, repli sur l'ancienne) |
+| **CachyOS EAC** | noyau `linux-cachyos-eac` (Easy Anti-Cheat) | `mirror.cachyos.org` (génération `x86_64/cachyos`) |
 | **Zen** | noyau `linux-zen` | dépôt `extra` d'Arch Linux |
 | **Liquorix** | noyau `linux-lqx` | `liquorix.net` |
 
-L'interface présente **trois onglets en haut** (un par fournisseur), chacun
+Un **cinquième onglet « Avancé »** compile un noyau depuis les sources de
+kernel.org (voir plus bas : signature PGP, `.config`, `make`, installation par
+le même chemin que les autres).
+
+L'interface présente **quatre onglets en haut** (un par fournisseur), chacun
 portant ses propres boutons **Actualiser / Installer / Supprimer** ; la zone
 commune en bas rassemble la liste des noyaux installés, le noyau de
 démarrage (systemd-boot), une **jauge de l'espace occupé sur la partition de
@@ -71,7 +76,8 @@ Puis lancer « Solus External Kernel Manager » depuis le menu d'applications.
 
 ### Utilisation de l'interface
 
-1. Choisir l'onglet du fournisseur souhaité (CachyOS / Zen / Liquorix).
+1. Choisir l'onglet du fournisseur souhaité (CachyOS / CachyOS EAC / Zen /
+   Liquorix).
 2. Cliquer **Rafraîchir** pour interroger le dépôt et lister les noyaux.
 3. Cliquer **Installer** sur la version voulue : le SHA256 est vérifié,
    l'application demande le **mot de passe root** et exécute l'installation.
@@ -81,12 +87,68 @@ Puis lancer « Solus External Kernel Manager » depuis le menu d'applications.
 6. La **suppression** d'un noyau externe retire modules, fichiers ESP et
    entrée de boot. Le noyau en cours (`uname -r`) ne peut pas être supprimé.
 
+### Onglet « Avancé » : compiler un noyau depuis kernel.org
+
+Le cinquième onglet ne vient pas d'un dépôt : il télécharge l'archive
+officielle `linux-<version>.tar.xz` de **kernel.org**, la vérifie, la compile
+localement, puis l'installe par le **même chemin** que les noyaux pacman
+(modules, `depmod`, `dracut`, entrée systemd-boot).
+
+1. **Lister les versions** — interroge `www.kernel.org/releases.json`
+   (mainline / stable / longterm). Les versions en fin de vie sont marquées
+   `EOL` et placées en fin de liste.
+2. **1. Préparer** — télécharge l'archive (~150 Mo) **et sa signature PGP
+   détachée**, vérifie la signature, extrait les sources et génère le
+   `.config`. **Aucun privilège root** n'est nécessaire à cette étape.
+3. **2. Ouvrir menuconfig** (optionnel) — lance `make menuconfig` dans un
+   terminal. Si vous y touchez, votre configuration fait foi : les options de
+   l'onglet ne sont **pas** réappliquées par-dessus.
+4. **3. Compiler et installer** — `make -jN bzImage modules` en utilisateur
+   normal, journal en direct, puis `sudo make modules_install`, `depmod`,
+   `dracut` et l'entrée de boot.
+
+| Option | Effet |
+|---|---|
+| Base du `.config` | `defconfig + localmodconfig` (matériel détecté → compilation plus courte), config du noyau courant, ou `defconfig` complet |
+| Préemption | recopie le modèle de départ (défaut), ou force Aucune / Volontaire / Basse latence / Lazy |
+| `-march=native` | ajoute `KCFLAGS=-march=native` (gain ~1 à 3 %, binaire non portable) |
+| Suffixe | `LOCALVERSION`, termine `uname -r` (défaut `-kernelorg`) |
+| Parallélisme | nombre de tâches `make -j` |
+
+Trois garde-fous valent d'être connus :
+
+- **Signature PGP obligatoire** : chaque archive est vérifiée. La clé
+  signataire est importée depuis `keys.openpgp.org` si elle manque du
+  trousseau, puis son empreinte est mémorisée
+  (`~/.local/state/…/signing-keys.json`, modèle TOFU) et affichée dans le
+  journal. Une archive non signée, mal signée ou dont la signature est vide ou
+  tronquée est **refusée** : rien n'est compilé.
+- **Suffixe de version non vide** : un noyau vanilla de la même version que
+  celui de Solus écraserait ses modules dans `/lib/modules`. L'application
+  refuse un `LOCALVERSION` vide et refuse une version **déjà installée**,
+  avant de compiler — pas après trois heures.
+- **Pas de fausse barre de progression** : `make` ne fournit pas de
+  pourcentage. L'onglet affiche l'étape courante, le nombre d'objets compilés
+  et le temps écoulé. La compilation est **annulable**, mais reprend de zéro.
+
+`localmodconfig` ne garde que le matériel détecté au moment de la
+configuration : un GPU, une carte réseau USB ou un contrôleur branché plus
+tard ne sera pas reconnu — pour une machine évolutive, choisir
+« defconfig complet ». LTO n'est pas exposé (Clang/LLVM requis).
+
+Compilation longue : 30 min à plusieurs heures selon la machine, et ~12 Go
+d'espace disque (sources + objets) dans
+`~/.cache/solus-external-kernel-manager/kernel-build`.
+
+Le noyau obtenu apparaît dans « Noyaux externes installés » avec le libellé
+`kernel.org` et se supprime comme les autres (jamais le noyau en cours).
+
 ### Mode ligne de commande (sans GUI)
 
 Handy pour les tests ou l'automatisation :
 
 ```bash
-# Tester la lecture des trois dépôts
+# Tester la lecture des quatre dépôts
 solus-external-kernel-manager --fetch-test
 
 # … et en plus télécharger un paquet et vérifier son SHA256
@@ -94,13 +156,20 @@ solus-external-kernel-manager --fetch-test --download
 
 # Installer un noyau sans GUI (mot de passe root via variable)
 SEKM_SUDO_PASS=*** solus-external-kernel-manager --install liquorix
-#    <kind> ∈ { cachyos | zen | liquorix }
+#    <kind> ∈ { cachyos | cachyos-eac | zen | liquorix }
 
 # Lister les noyaux externes installés
 solus-external-kernel-manager --list
 
 # Espace libre de la partition de démarrage (ESP), même non montée
 SEKM_SUDO_PASS=*** solus-external-kernel-manager --boot-space
+
+# Noyau kernel.org : liste, préparation (archive + PGP + config), compilation
+solus-external-kernel-manager --kernelorg-list
+solus-external-kernel-manager --kernelorg-stage 6.12.118 --base localmod
+SEKM_SUDO_PASS=*** solus-external-kernel-manager --kernelorg-build 6.12.118 --jobs 3
+#    options : --base current|localmod|defconfig   --preempt keep|none|voluntary|full|lazy
+#              --no-march   --jobs N   --localversion X   --build-root DIR
 ```
 
 ### Notes techniques / sécurité
@@ -114,15 +183,29 @@ SEKM_SUDO_PASS=*** solus-external-kernel-manager --boot-space
   que des noyaux « externes » dans leur arborescence dédiée.
 - Journal des opérations : `~/.local/state/solus-external-kernel-manager/manager.log`.
 
+### Tests
+
+```bash
+# Tests unitaires (parsers, .config noyau, chemins, TOFU, sécurité)
+cargo test --release
+
+# Tests de non-régression : unitaires + démarrage de CHAQUE onglet sans
+# affichage + CLI kernel.org + absence de fuite de signaux
+tests/nonregression.sh
+```
+
+Le script de non-régression vérifie notamment ce qu'une compilation ne peut pas
+attraper : un onglet dont le layout a été libéré, une page vide, une fuite de
+`QObject::disconnect`. La compilation réelle d'un noyau n'y figure pas (trop
+longue) ; elle se teste à la main avec
+`--kernelorg-stage <version>` puis `--kernelorg-build`.
+
 ### Construction depuis les sources
 
 ```bash
 # Prérequis : Rust (≥ 1.85) + les libs de développement Qt6 (qmake6, Qt6 Widgets)
 cargo build --release
 # Binaire : target/release/solus-external-kernel-manager
-
-# Tests unitaires
-cargo test --release
 
 # Générer le paquet .eopkg
 python3 build_eopkg.py . .
@@ -134,15 +217,16 @@ python3 build_eopkg.py . .
 
 **Solus External Kernel Manager** is a small graphical manager (Qt6, written
 in Rust) that installs and manages **external Linux kernels** on a **Solus**
-distribution. Three providers are supported, one per tab:
+distribution. Four providers are supported, one per tab:
 
 | Tab | Provider | Source repository |
 |---|---|---|
 | **CachyOS** | CachyOS kernels | `mirror.cachyos.org` (`x86_64_v4` generation, fallback to the previous one) |
+| **CachyOS EAC** | `linux-cachyos-eac` kernel (Easy Anti-Cheat) | `mirror.cachyos.org` (`x86_64/cachyos` generation) |
 | **Zen** | `linux-zen` kernel | Arch Linux `extra` repository |
 | **Liquorix** | `linux-lqx` kernel | `liquorix.net` |
 
-The UI shows **three tabs on top** (one per provider), each with its own
+The UI shows **four tabs on top** (one per provider), each with its own
 **Refresh / Install / Remove** buttons; the shared area below holds the
 installed-kernels list, the boot kernel (systemd-boot), a **usage gauge for the
 boot partition (ESP)** — the bar fills with used space, showing
@@ -192,7 +276,7 @@ Then launch "Solus External Kernel Manager" from the application menu.
 
 ### Using the interface
 
-1. Pick the provider tab you want (CachyOS / Zen / Liquorix).
+1. Pick the provider tab you want (CachyOS / CachyOS EAC / Zen / Liquorix).
 2. Click **Refresh** to query the repository and list the kernels.
 3. Click **Install** on the desired version: the SHA256 is verified, the
    application asks for the **root password** and runs the install.
@@ -202,12 +286,67 @@ Then launch "Solus External Kernel Manager" from the application menu.
 6. **Removing** an external kernel deletes its modules, ESP files and boot
    entry. The running kernel (`uname -r`) cannot be removed.
 
+### "Advanced" tab: building a kernel from kernel.org
+
+The fifth tab does not come from a repository: it downloads the official
+`linux-<version>.tar.xz` archive from **kernel.org**, verifies it, compiles it
+locally, then installs it through the **same path** as the pacman kernels
+(modules, `depmod`, `dracut`, systemd-boot entry).
+
+1. **List versions** — queries `www.kernel.org/releases.json`
+   (mainline / stable / longterm). End-of-life versions are flagged `EOL`
+   and pushed to the end of the list.
+2. **1. Prepare** — downloads the archive (~150 MB) **and its detached PGP
+   signature**, verifies the signature, extracts the sources and generates the
+   `.config`. **No root privileges** are needed at this stage.
+3. **2. Open menuconfig** (optional) — runs `make menuconfig` in a terminal.
+   If you edit anything there, your configuration wins: the tab's options are
+   **not** re-applied on top.
+4. **3. Build and install** — `make -jN bzImage modules` as a normal user with
+   a live log, then `sudo make modules_install`, `depmod`, `dracut` and the
+   boot entry.
+
+| Option | Effect |
+|---|---|
+| `.config` base | `defconfig + localmodconfig` (detected hardware → shorter build), running kernel config, or full `defconfig` |
+| Preemption | copy the starting model (default), or force None / Voluntary / Low-latency / Lazy |
+| `-march=native` | adds `KCFLAGS=-march=native` (~1-3 % gain, non-portable binary) |
+| Suffix | `LOCALVERSION`, appended to `uname -r` (default `-kernelorg`) |
+| Jobs | number of `make -j` tasks |
+
+Three safeguards are worth knowing:
+
+- **PGP signature required**: every archive is verified. The signing key is
+  imported from `keys.openpgp.org` when missing, then its fingerprint is
+  remembered (`~/.local/state/…/signing-keys.json`, TOFU model) and shown in
+  the log. An unsigned, badly signed, empty or truncated signature is
+  **rejected**: nothing gets compiled.
+- **Non-empty version suffix**: a vanilla kernel of the same version as the
+  Solus one would overwrite its modules in `/lib/modules`. An empty
+  `LOCALVERSION` is refused, and so is an **already installed** version —
+  before compiling, not three hours in.
+- **No fake progress bar**: `make` reports no percentage. The tab shows the
+  current stage, the number of compiled objects and elapsed time. The build is
+  **cancellable**, but restarts from scratch.
+
+`localmodconfig` only keeps hardware detected at configuration time: a GPU, a
+USB network adapter or a controller plugged in later will not be recognised —
+pick "full defconfig" for a machine that will evolve. LTO is not exposed
+(Clang/LLVM required).
+
+Long build: 30 minutes to several hours depending on the machine, and ~12 GB of
+free space (sources + objects) in
+`~/.cache/solus-external-kernel-manager/kernel-build`.
+
+The resulting kernel shows up in "Installed external kernels" labelled
+`kernel.org` and is removed like the others (never the running kernel).
+
 ### Command-line mode (no GUI)
 
 Handy for testing or automation:
 
 ```bash
-# Test reading the three repositories
+# Test reading the four repositories
 solus-external-kernel-manager --fetch-test
 
 # … plus download a package and verify its SHA256
@@ -215,13 +354,20 @@ solus-external-kernel-manager --fetch-test --download
 
 # Install a kernel without the GUI (root password via environment)
 SEKM_SUDO_PASS=*** solus-external-kernel-manager --install liquorix
-#    <kind> ∈ { cachyos | zen | liquorix }
+#    <kind> ∈ { cachyos | cachyos-eac | zen | liquorix }
 
 # List installed external kernels
 solus-external-kernel-manager --list
 
 # Free space of the boot partition (ESP), even when unmounted
 SEKM_SUDO_PASS=*** solus-external-kernel-manager --boot-space
+
+# kernel.org kernel: list, prepare (archive + PGP + config), build
+solus-external-kernel-manager --kernelorg-list
+solus-external-kernel-manager --kernelorg-stage 6.12.118 --base localmod
+SEKM_SUDO_PASS=*** solus-external-kernel-manager --kernelorg-build 6.12.118 --jobs 3
+#    options: --base current|localmod|defconfig   --preempt keep|none|voluntary|full|lazy
+#             --no-march   --jobs N   --localversion X   --build-root DIR
 ```
 
 ### Technical / security notes

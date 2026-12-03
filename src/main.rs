@@ -1,13 +1,13 @@
 //! Solus External Kernel Manager — GUI Qt6 (via `qtrs`) : installer/supprimer
-//! les noyaux externes (CachyOS, Zen, Liquorix) sur Solus.
+//! les noyaux externes (CachyOS, CachyOS EAC, Zen, Liquorix) sur Solus.
 //!
-//! Trois onglets en haut, un par noyau (CachyOS / Zen / Liquorix). Chaque
-//! onglet contient sa table de versions disponibles **et ses boutons**
-//! (Actualiser / Installer / Supprimer). La zone commune en bas rassemble la
-//! liste des « noyaux installés », le démarrage systemd-boot, la barre de
-//! progression et le journal.
+//! Quatre onglets en haut, un par noyau (CachyOS / CachyOS EAC / Zen /
+//! Liquorix). Chaque onglet contient sa table de versions disponibles **et ses
+//! boutons** (Actualiser / Installer / Supprimer). La zone commune en bas
+//! rassemble la liste des « noyaux installés », le démarrage systemd-boot, la
+//! barre de progression et le journal.
 //!
-//! Un quatrième onglet « Avancé » compile un noyau depuis kernel.org
+//! Deux onglets supplémentaires : « Avancé » compile un noyau depuis kernel.org
 //! (`source.rs` pour l'archive + la signature PGP, `build.rs` pour la
 //! configuration, `make` et l'installation). Il n'est pas une « famille » de
 //! noyaux : pas de table de versions, mais un assistant (version → options →
@@ -413,10 +413,11 @@ fn build_actions(
 // Interface
 // ------------------------------------------------------------------
 struct Handles {
-    /// Table par noyau (index = tag : 0=CachyOS, 1=Zen, 2=Liquorix).
-    tables: [Rc<RefCell<TableWidget>>; 3],
+    /// Table par noyau (index = tag : 0=CachyOS, 1=CachyOS EAC, 2=Zen,
+    /// 3=Liquorix).
+    tables: [Rc<RefCell<TableWidget>>; 4],
     /// Liste de kernels par noyau (même index).
-    kernel_lists: [Rc<RefCell<Vec<KernelRelease>>>; 3],
+    kernel_lists: [Rc<RefCell<Vec<KernelRelease>>>; 4],
     list: Rc<RefCell<ListWidget>>,
     bar: Rc<RefCell<ProgressBar>>,
     /// Jauge « espace libre /boot » (barre de progression, valeur en %).
@@ -455,10 +456,10 @@ struct Handles {
 #[allow(dead_code)]
 struct Layouts {
     root: VBoxLayout,
-    avail: [VBoxLayout; 3],
+    avail: [VBoxLayout; 4],
     /// Layouts des boutons d'actions de chaque onglet (retenus en vie — voir
     /// `build_tab_page`).
-    actions: [HBoxLayout; 3],
+    actions: [HBoxLayout; 4],
     inst: VBoxLayout,
     boot: VBoxLayout,
     boot_row: HBoxLayout,
@@ -672,9 +673,9 @@ fn read_adv_inputs(h: &AdvHandles) -> AdvInputs {
 /// tout le panneau d'options.
 fn tab_height_for(index: i32) -> i32 {
     match index {
-        3 => 720, // Avancé (panneau d'options + note de base sur 3 lignes)
-        4 => 275, // systemd-boot
-        _ => 250, // CachyOS / Zen / Liquorix
+        4 => 720, // Avancé (panneau d'options + note de base sur 3 lignes)
+        5 => 275, // systemd-boot
+        _ => 250, // CachyOS / CachyOS EAC / Zen / Liquorix
     }
 }
 
@@ -1516,17 +1517,20 @@ fn build_ui(window: &Rc<RefCell<MainWindow>>, tx: mpsc::Sender<WorkerMsg>) -> Ha
     let logw = Rc::new(RefCell::new(PlainTextEdit::new().build()));
 
     // Widgets « noyau » (par onglet).
-    let kinds: [KernelKind; 3] = [
+    let kinds: [KernelKind; 4] = [
         KernelKind::Cachyos,
+        KernelKind::CachyosEac,
         KernelKind::Zen,
         KernelKind::Liquorix,
     ];
-    let tables_arr: [Rc<RefCell<TableWidget>>; 3] = [
+    let tables_arr: [Rc<RefCell<TableWidget>>; 4] = [
         new_table_for(KernelKind::Cachyos),
+        new_table_for(KernelKind::CachyosEac),
         new_table_for(KernelKind::Zen),
         new_table_for(KernelKind::Liquorix),
     ];
-    let kernel_lists: [Rc<RefCell<Vec<KernelRelease>>>; 3] = [
+    let kernel_lists: [Rc<RefCell<Vec<KernelRelease>>>; 4] = [
+        Rc::new(RefCell::new(Vec::new())),
         Rc::new(RefCell::new(Vec::new())),
         Rc::new(RefCell::new(Vec::new())),
         Rc::new(RefCell::new(Vec::new())),
@@ -1576,7 +1580,7 @@ fn build_ui(window: &Rc<RefCell<MainWindow>>, tx: mpsc::Sender<WorkerMsg>) -> Ha
                     "Solus External Kernel Manager — version {}\n\n\
                      Gestionnaire des noyaux externes (CachyOS, Zen, Liquorix) pour Solus, \
                      et compilation d'un noyau depuis kernel.org.\n\n\
-                     • Trois onglets, un par famille de noyaux\n\
+                     • Quatre onglets, un par famille de noyaux (dont CachyOS EAC)\n\
                      • Onglet « Avancé » : compilation depuis kernel.org (signature PGP)\n\
                      • Détecte les nouvelles versions dans chaque dépôt pacman\n\
                      • Les installe (vmlinuz, initrd dracut, entrée systemd-boot)\n\
@@ -1618,13 +1622,14 @@ fn build_ui(window: &Rc<RefCell<MainWindow>>, tx: mpsc::Sender<WorkerMsg>) -> Ha
         })
         .parent(wp)
         .build();
-    let mut avail_l_res = [VBoxLayout::new(), VBoxLayout::new(), VBoxLayout::new()];
+    let mut avail_l_res = [VBoxLayout::new(), VBoxLayout::new(), VBoxLayout::new(), VBoxLayout::new()];
     let mut actions_l_res = [
         HBoxLayout::new(),
         HBoxLayout::new(),
         HBoxLayout::new(),
+        HBoxLayout::new(),
     ];
-    for i in 0..3 {
+    for i in 0..4 {
         let (page, l, al) =
             build_tab_page(kinds[i], &tables_arr[i], &kernel_lists[i], i as u8, &shared, wp);
         avail_l_res[i] = l;
@@ -1633,7 +1638,7 @@ fn build_ui(window: &Rc<RefCell<MainWindow>>, tx: mpsc::Sender<WorkerMsg>) -> Ha
     }
     // Onglet « Avancé » : compilation d'un noyau kernel.org. Ce n'est pas une
     // famille de noyaux (pas de dépôt, pas de table de versions) : un
-    // assistant séparé, ajouté après les trois onglets pacman.
+    // assistant séparé, ajouté après les quatre onglets pacman.
     let (adv_page, adv_layouts, adv_handles) = build_advanced_page(&shared);
     tabs.add_tab(Box::new(adv_page), "Avancé");
     // ---- Onglet « systemd-boot » ------------------------------------------
@@ -2175,10 +2180,11 @@ fn main() {
         let kind_name = args.get(pos + 1).cloned().unwrap_or_default().to_lowercase();
         let kind = match kind_name.as_str() {
             "cachyos" => KernelKind::Cachyos,
+            "cachyos-eac" => KernelKind::CachyosEac,
             "zen" => KernelKind::Zen,
             "liquorix" => KernelKind::Liquorix,
             _ => {
-                eprintln!("usage: sekm --install <cachyos|zen|liquorix>");
+                eprintln!("usage: sekm --install <cachyos|cachyos-eac|zen|liquorix>");
                 std::process::exit(2);
             }
         };
@@ -2260,8 +2266,9 @@ fn main() {
 
     if args.iter().any(|a| a == "--fetch-test") {
         let do_download = args.iter().any(|a| a == "--download");
-        let kinds: [KernelKind; 3] = [
+        let kinds: [KernelKind; 4] = [
             KernelKind::Cachyos,
+            KernelKind::CachyosEac,
             KernelKind::Zen,
             KernelKind::Liquorix,
         ];
@@ -2347,11 +2354,13 @@ fn main() {
                 Rc::clone(&h.tables[0]),
                 Rc::clone(&h.tables[1]),
                 Rc::clone(&h.tables[2]),
+                Rc::clone(&h.tables[3]),
             ];
-            let kernel_lists: [Rc<RefCell<Vec<KernelRelease>>>; 3] = [
+            let kernel_lists: [Rc<RefCell<Vec<KernelRelease>>>; 4] = [
                 Rc::clone(&h.kernel_lists[0]),
                 Rc::clone(&h.kernel_lists[1]),
                 Rc::clone(&h.kernel_lists[2]),
+                Rc::clone(&h.kernel_lists[3]),
             ];
             let list = Rc::clone(&h.list);
             let bar = Rc::clone(&h.bar);
@@ -2441,7 +2450,7 @@ fn main() {
                             installed,
                         } => {
                             let idx = tag as usize;
-                            if idx >= 3 {
+                            if idx >= 4 {
                                 continue;
                             }
                             let t = &tables[idx];

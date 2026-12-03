@@ -233,7 +233,11 @@ pub fn kernel_suffix(kernel_version: &str) -> String {
 /// de l'ESP géré par `clr-boot-manager`).
 pub fn kernel_vendor_dir(kernel_version: &str) -> String {
     let s = kernel_suffix(kernel_version);
-    if s.contains("cachyos") {
+    // `-cachyos-eac` contient `cachyos` : tester EAC d'abord, sinon les deux
+    // familles partageraient le répertoire EFI `com.cachyos`.
+    if s.contains("cachyos-eac") {
+        "com.cachyos.eac".into()
+    } else if s.contains("cachyos") {
         "com.cachyos".into()
     } else if s.contains("zen") {
         "com.zen-kernel".into()
@@ -278,7 +282,11 @@ pub fn legacy_kernel_suffix(name: &str) -> String {
 pub fn guess_kind(name: &str) -> Option<crate::repo::KernelKind> {
     use crate::repo::KernelKind;
     let v = name.to_ascii_lowercase();
-    if v.contains("cachyos") {
+    // `-cachyos-eac` contient `cachyos` : tester EAC d'abord, sinon le noyau
+    // EAC serait classé CachyOS et supprimable depuis le mauvais onglet.
+    if v.contains("cachyos-eac") {
+        Some(KernelKind::CachyosEac)
+    } else if v.contains("cachyos") {
         Some(KernelKind::Cachyos)
     } else if v.contains("zen") {
         Some(KernelKind::Zen)
@@ -836,6 +844,8 @@ mod tests {
     #[test]
     fn kernel_suffix_recognized() {
         assert_eq!(kernel_suffix("7.3.0-4-cachyos"), "-cachyos");
+        // EAC : suffixe distinct du CachyOS classique (ordre de recherche).
+        assert_eq!(kernel_suffix("7.3.7-2-cachyos-eac"), "-cachyos-eac");
         assert_eq!(kernel_suffix("7.2.11.zen1"), ".zen1");
         assert_eq!(kernel_suffix("7.2.12.lqx1-lqx"), "-lqx");
         assert_eq!(kernel_suffix("5.15.0-1"), "");
@@ -844,6 +854,7 @@ mod tests {
     #[test]
     fn kernel_vendor_dirs() {
         assert_eq!(kernel_vendor_dir("7.3.0-4-cachyos"), "com.cachyos");
+        assert_eq!(kernel_vendor_dir("7.3.7-2-cachyos-eac"), "com.cachyos.eac");
         assert_eq!(kernel_vendor_dir("7.2.11.zen1"), "com.zen-kernel");
         assert_eq!(kernel_vendor_dir("7.2.12.lqx1-lqx"), "com.liquorix");
         assert_eq!(kernel_vendor_dir("5.15.0-xanmod"), "com.external");
@@ -861,6 +872,24 @@ mod tests {
     }
 
     #[test]
+    fn eac_kernel_paths_are_isolated_from_cachyos() {
+        use crate::repo::KernelKind;
+        let k = "7.3.7-2-cachyos-eac";
+        let kp = KernelPaths::for_kernel(k, KernelKind::CachyosEac);
+        assert!(kp.vmlinuz.to_string_lossy().contains("com.cachyos.eac/"));
+        assert!(kp.boot_entry.to_string_lossy().ends_with("ext-7.3.7-2-cachyos-eac.conf"));
+        assert!(kp.modules.to_string_lossy().ends_with("/modules/7.3.7-2-cachyos-eac"));
+        // Aucun fichier ne doit coïncider avec ceux d'un CachyOS classique de
+        // MÊME version pacman (7.3.7-2) : les noms de modules diffèrent
+        // (`…-cachyos` vs `…-cachyos-eac`) donc aussi entrées et fichiers ESP.
+        let kc = KernelPaths::for_kernel("7.3.7-2-cachyos", KernelKind::Cachyos);
+        assert_ne!(kp.vmlinuz, kc.vmlinuz);
+        assert_ne!(kp.initrd, kc.initrd);
+        assert_ne!(kp.boot_entry, kc.boot_entry);
+        assert_ne!(kp.modules, kc.modules);
+    }
+
+    #[test]
     fn running_kernel_is_not_empty() {
         let r = running_kernel();
         assert!(!r.is_empty());
@@ -870,6 +899,11 @@ mod tests {
     fn guess_kind_recognizes_modern_pacman_dirs() {
         use crate::repo::KernelKind;
         assert_eq!(guess_kind("7.3.0-4-cachyos"), Some(KernelKind::Cachyos));
+        // EAC avant CachyOS : le nom contient `cachyos` sans être CachyOS.
+        assert_eq!(
+            guess_kind("7.3.7-2-cachyos-eac"),
+            Some(KernelKind::CachyosEac)
+        );
         assert_eq!(guess_kind("7.2.11-zen1-1-zen"), Some(KernelKind::Zen));
         assert_eq!(guess_kind("7.2.11.zen1"), Some(KernelKind::Zen));
         assert_eq!(guess_kind("7.2.12-lqx1-1-lqx"), Some(KernelKind::Liquorix));
