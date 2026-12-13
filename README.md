@@ -66,7 +66,7 @@ Prérequis sur la machine cible : **Qt6 Base** (fourni par le système Solus),
 sudo eopkg install -y solus-external-kernel-manager
 
 # … ou directement depuis le dépôt GitHub
-sudo eopkg install -y https://github.com/Julien684/solus-external-kernel-manager/releases/download/v0.2.0-23/solus-external-kernel-manager-0.2.0-23-1-x86_64.eopkg
+sudo eopkg install -y https://github.com/Julien684/solus-external-kernel-manager/releases/download/v0.2.0-27/solus-external-kernel-manager-0.2.0-27-1-x86_64.eopkg
 ```
 
 Le paquet est publié dans le dépôt eopkg personnel `linuxon`
@@ -164,6 +164,11 @@ solus-external-kernel-manager --list
 # Espace libre de la partition de démarrage (ESP), même non montée
 SEKM_SUDO_PASS=*** solus-external-kernel-manager --boot-space
 
+# Secure Boot : état, politique de signature, signature des noyaux installés
+solus-external-kernel-manager --sign-status
+solus-external-kernel-manager --sign-policy auto     # auto | always | never
+SEKM_SUDO_PASS=*** solus-external-kernel-manager --sign all
+
 # Noyau kernel.org : liste, préparation (archive + PGP + config), compilation
 solus-external-kernel-manager --kernelorg-list
 solus-external-kernel-manager --kernelorg-stage 6.12.118 --base localmod
@@ -174,11 +179,26 @@ SEKM_SUDO_PASS=*** solus-external-kernel-manager --kernelorg-build 6.12.118 --jo
 
 ### Notes techniques / sécurité
 
-- **Secure Boot** : les noyaux tiers (`vmlinuz` non signé) **ne démarrent pas
-  si Secure Boot est activé**. Sur une machine physique, il faut soit le
-  désactiver, soit signer les noyaux (`mokutil`). Sur une machine virtuelle
-  libvirt/QEMU, utiliser un template NVRAM OVMF **sans** Secure Boot
-  (`OVMF_VARS_4M.fd`, l'image sans suffixe `.ms`).
+- **Secure Boot** : avec Secure Boot actif, le firmware refuse un `vmlinuz`
+  dont la signature n'est pas dans sa base `db`. Le gestionnaire peut signer
+  les noyaux qu'il installe (`sbsigntools` requis) :
+  1. créer une clé une fois pour toutes dans
+     `~/.config/solus-external-kernel-manager/secureboot/` :
+     `openssl req -new -x509 -newkey rsa:2048 -nodes -days 3650 \
+      -keyout signing.key -out signing.crt -subj "/CN=SEKM Secure Boot/"` ;
+  2. **enrôler `signing.crt` dans le firmware** (mode Setup, ou `mokutil`
+     si un shim est installé) et signer aussi **systemd-boot** — sans cela,
+     la signature du noyau ne suffit pas ;
+  3. dans l'onglet `systemd-boot`, le groupe « Secure Boot » propose deux
+     boutons : **Installer sbsigntools…** (eopkg, mot de passe root demandé)
+     et **Créer la clé de signature…** (openssl, sans root). La case
+     « Signer les noyaux à l'installation » est active par défaut dès que
+     Secure Boot est détecté ; `sekm --sign all` signe les noyaux déjà
+     installés.
+  Seul le `vmlinuz` est signable (un initrd n'est pas un binaire PE et n'est
+  pas vérifié par le firmware). Les noyaux CachyOS arrivent **déjà signés**
+  par CachyOS : si le certificat « CachyOS CA » est enrôlé, aucune signature
+  supplémentaire n'est nécessaire.
 - L'application ne modifie jamais les noyaux natifs Solus ; elle n'installe
   que des noyaux « externes » dans leur arborescence dédiée.
 - Journal des opérations : `~/.local/state/solus-external-kernel-manager/manager.log`.
@@ -266,7 +286,7 @@ Prerequisites on the target machine: **Qt6 Base** (provided by Solus),
 sudo eopkg install -y solus-external-kernel-manager
 
 # … or directly from the GitHub repository
-sudo eopkg install -y https://github.com/Julien684/solus-external-kernel-manager/releases/download/v0.2.0-23/solus-external-kernel-manager-0.2.0-23-1-x86_64.eopkg
+sudo eopkg install -y https://github.com/Julien684/solus-external-kernel-manager/releases/download/v0.2.0-27/solus-external-kernel-manager-0.2.0-27-1-x86_64.eopkg
 ```
 
 The package is published in the personal `linuxon` eopkg repository
@@ -362,6 +382,11 @@ solus-external-kernel-manager --list
 # Free space of the boot partition (ESP), even when unmounted
 SEKM_SUDO_PASS=*** solus-external-kernel-manager --boot-space
 
+# Secure Boot: status, signing policy, sign installed kernels
+solus-external-kernel-manager --sign-status
+solus-external-kernel-manager --sign-policy auto     # auto | always | never
+SEKM_SUDO_PASS=*** solus-external-kernel-manager --sign all
+
 # kernel.org kernel: list, prepare (archive + PGP + config), build
 solus-external-kernel-manager --kernelorg-list
 solus-external-kernel-manager --kernelorg-stage 6.12.118 --base localmod
@@ -372,11 +397,24 @@ SEKM_SUDO_PASS=*** solus-external-kernel-manager --kernelorg-build 6.12.118 --jo
 
 ### Technical / security notes
 
-- **Secure Boot**: third-party kernels (unsigned `vmlinuz`) **will not boot
-  if Secure Boot is enabled**. On physical hardware you must either disable
-  it or sign the kernels (`mokutil`). On a libvirt/QEMU virtual machine, use
-  an OVMF NVRAM template **without** Secure Boot (`OVMF_VARS_4M.fd`, the image
-  without the `.ms` suffix).
+- **Secure Boot**: with Secure Boot enabled the firmware rejects a `vmlinuz`
+  whose signature is not in its `db`. The manager can sign the kernels it
+  installs (requires `sbsigntools`):
+  1. create a key once in `~/.config/solus-external-kernel-manager/secureboot/`
+     with `openssl req -new -x509 -newkey rsa:2048 -nodes -days 3650 \
+     -keyout signing.key -out signing.crt -subj "/CN=SEKM Secure Boot/"`;
+  2. **enroll `signing.crt` in the firmware** (Setup Mode, or `mokutil` when a
+     shim is installed) and sign **systemd-boot** too — the kernel signature
+     alone is not enough;
+  3. in the systemd-boot tab, the "Secure Boot" group offers two buttons:
+     **Install sbsigntools…** (eopkg, asks for the root password) and
+     **Create signing key…** (openssl, no root). "Sign kernels on install" is
+     on by default as soon as Secure Boot is detected; `sekm --sign all` signs
+     already installed kernels.
+  Only the `vmlinuz` is signable (an initrd is not a PE binary and is not
+  verified by the firmware). CachyOS kernels arrive **already signed** by
+  CachyOS: if the "CachyOS CA" certificate is enrolled, no extra signature is
+  needed.
 - The application never touches native Solus kernels; it only installs
   "external" kernels into their dedicated tree.
 - Operation log: `~/.local/state/solus-external-kernel-manager/manager.log`.

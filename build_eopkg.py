@@ -31,7 +31,7 @@ OUT_DIR = Path(sys.argv[2]) if len(sys.argv) > 2 else SRC_DIR
 
 PACKAGE_NAME   = "solus-external-kernel-manager"
 VERSION        = "0.2.0"
-RELEASE        = 24
+RELEASE        = 27
 DIST_RELEASE   = 1
 ARCH           = "x86_64"
 DIST_NAME      = "Solus"
@@ -225,6 +225,27 @@ or Liquorix.""")}</Description>
         <PartOf>{PART_OF}</PartOf>
         <License>GPL-3.0-or-later</License>
 {deps_xml}        <History>
+            <Update release="27">
+                <Date>{today}</Date>
+                <Version>{VERSION}</Version>
+                <Comment>{PACKAGE_NAME} {VERSION} rel27 : suppression blindee - le retrait d'un noyau balaie desormais /boot par version (dossier EFI du fournisseur + entrees de boot), tous nommages confondus ; fini les noyaux orphelins quand l'ancien outil cachy-kernel-manager utilisait d'autres conventions de nommage</Comment>
+                <Name>{PACKAGER_NAME}</Name>
+                <Email>{PACKAGER_EMAIL}</Email>
+            </Update>
+            <Update release="26">
+                <Date>{today}</Date>
+                <Version>{VERSION}</Version>
+                <Comment>{PACKAGE_NAME} {VERSION} rel26 : boutons Installer sbsigntools (eopkg) et Creer la cle de signature dans l'onglet systemd-boot, etat Secure Boot rafraichi apres action</Comment>
+                <Name>{PACKAGER_NAME}</Name>
+                <Email>{PACKAGER_EMAIL}</Email>
+            </Update>
+            <Update release="25">
+                <Date>{today}</Date>
+                <Version>{VERSION}</Version>
+                <Comment>{PACKAGE_NAME} {VERSION} rel25 : signature Secure Boot des noyaux (sbsign/sbverify, cle utilisateur, signature a l'installation avec politique auto/toujours/jamais, commandes --sign / --sign-status / --sign-policy, idempotence)</Comment>
+                <Name>{PACKAGER_NAME}</Name>
+                <Email>{PACKAGER_EMAIL}</Email>
+            </Update>
             <Update release="24">
                 <Date>{today}</Date>
                 <Version>{VERSION}</Version>

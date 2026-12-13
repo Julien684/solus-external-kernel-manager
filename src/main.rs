@@ -42,6 +42,7 @@ use qtrs::prelude::*;
 mod build;
 mod install;
 mod repo;
+mod sign;
 mod source;
 mod sysutil;
 
@@ -447,6 +448,10 @@ struct Handles {
     central_scroll: ScrollArea,
     /// Onglet « Avancé » (compilation d'un noyau kernel.org).
     adv: AdvHandles,
+    /// Libellé d'état Secure Boot (rafraîchi après installation de l'outil).
+    sign_state: *mut qtrs::ffi::QLabel,
+    /// Drapeau posé par les boutons ; la pompe relit alors l'état réel.
+    sign_dirty: Arc<AtomicBool>,
     /// Pointeur du `QTabWidget` : sa hauteur est ajustée à la page courante
     /// (sinon les onglets courts héritent de la hauteur de l'onglet Avancé et
     /// affichent un grand vide).
@@ -470,6 +475,8 @@ struct Layouts {
     adv: AdvLayouts,
     /// Layouts de l'onglet « systemd-boot » (page + groupe).
     boot_page: VBoxLayout,
+    /// Layout du groupe « Secure Boot » (retenu en vie comme les autres).
+    sb: VBoxLayout,
 }
 
 /// Construit une page d'onglet pour un noyau donnée : la table des versions
@@ -674,7 +681,7 @@ fn read_adv_inputs(h: &AdvHandles) -> AdvInputs {
 fn tab_height_for(index: i32) -> i32 {
     match index {
         4 => 720, // Avancé (panneau d'options + note de base sur 3 lignes)
-        5 => 275, // systemd-boot
+        5 => 430, // systemd-boot (démarrage + groupe Secure Boot)
         _ => 250, // CachyOS / CachyOS EAC / Zen / Liquorix
     }
 }
@@ -1839,6 +1846,178 @@ fn build_ui(window: &Rc<RefCell<MainWindow>>, tx: mpsc::Sender<WorkerMsg>) -> Ha
     // lignes se répartissent sur toute la hauteur (grands vides).
     boot_l.add_spacer(Spacer::vertical_expanding());
     boot_page_l.add(boot_box);
+
+    // ---- Groupe « Secure Boot » (signature des noyaux) --------------------
+    let sign_dirty = Arc::new(AtomicBool::new(false));
+    let sb_box = GroupBox::new("Secure Boot — signature des noyaux")
+        .parent(&boot_page)
+        .build();
+    let mut sb_l = VBoxLayout::with_parent(&sb_box);
+    sb_l.set_spacing(6);
+    let sb_state = Label::new(&sign::describe_state()).parent(&sb_box).build();
+    let sb_state_ptr = sb_state.widget_ptr() as *mut qtrs::ffi::QLabel;
+    sb_l.add(sb_state);
+    sb_l.add(
+        Label::new(
+            "La signature couvre le vmlinuz de chaque noyau externe (l'initrd n'est pas \
+             vérifié par le firmware). systemd-boot doit être signé séparément, et la clé \
+             enrôlée dans le firmware.",
+        )
+        .parent(&sb_box)
+        .build(),
+    );
+
+    let policy = sign::read_policy();
+    let sb_now = sign::secure_boot_enabled().unwrap_or(false);
+    let sign_cb = CheckBox::new("Signer les noyaux à l'installation")
+        .checked(policy == sign::SignPolicy::Always
+            || (policy != sign::SignPolicy::Never && sb_now))
+        .on_toggled(move |on| {
+            sign::write_policy(if on {
+                sign::SignPolicy::Always
+            } else {
+                sign::SignPolicy::Never
+            });
+        })
+        .parent(&sb_box)
+        .build();
+    sb_l.add(sign_cb);
+
+    // Installation de l'outil et création de la clé : deux actions qui étaient
+    // auparavant des commandes à taper à la main.
+    let install_tool_btn = PushButton::new("Installer sbsigntools…")
+        .on_clicked({
+            let tx = shared.tx.clone();
+            let status = shared.status.clone();
+            let logw = shared.logw.clone();
+            let dirty = sign_dirty.clone();
+            move || {
+                if sign::sbsign_available() {
+                    set_status(&status, "sbsigntools est déjà installé.");
+                    return;
+                }
+                let pw = match sysutil::ask_root_password() {
+                    Some(p) => p,
+                    None => {
+                        set_status(&status, "Annulé (pas de mot de passe).");
+                        return;
+                    }
+                };
+                set_status(&status, "Installation de sbsigntools…");
+                append_log(&logw, "Installation de sbsigntools (eopkg)…");
+                let tw = tx.clone();
+                std::thread::spawn(move || {
+                    let r = sign::install_sbsigntools(&pw);
+                    let _ = tw.send(WorkerMsg::Log(
+                        "sbsigntools : installation terminée.".to_string(),
+                    ));
+                    let _ = tw.send(WorkerMsg::Done {
+                        ok: r.is_ok(),
+                        message: match r {
+                            Ok(()) => "sbsigntools installé ✓".to_string(),
+                            Err(e) => e,
+                        },
+                    });
+                });
+                dirty.store(true, Ordering::Relaxed);
+            }
+        })
+        .parent(&sb_box)
+        .build();
+    sb_l.add(install_tool_btn);
+
+    let create_key_btn = PushButton::new("Créer la clé de signature…")
+        .on_clicked({
+            let status = shared.status.clone();
+            let logw = shared.logw.clone();
+            let state_ptr = sb_state_ptr;
+            move || {
+                if sign::find_key().is_some() {
+                    set_status(&status, "Une clé de signature existe déjà.");
+                    return;
+                }
+                match sign::create_key() {
+                    Ok(k) => {
+                        append_log(
+                            &logw,
+                            &format!("Clé de signature créée : {}", k.cert.display()),
+                        );
+                        set_status(
+                            &status,
+                            "Clé créée — enrôlez le certificat dans le firmware (ou mokutil) avant de démarrer dessus.",
+                        );
+                    }
+                    Err(e) => {
+                        append_log(&logw, &format!("ERREUR création de clé : {}", e));
+                        set_status(&status, "Échec de la création de la clé.");
+                    }
+                }
+                set_label_text(state_ptr, &sign::describe_state());
+            }
+        })
+        .parent(&sb_box)
+        .build();
+    sb_l.add(create_key_btn);
+
+    let sign_btn = PushButton::new("Signer les noyaux installés")
+        .on_clicked({
+            let tx = shared.tx.clone();
+            let status = shared.status.clone();
+            let logw = shared.logw.clone();
+            move || {
+                let pw = match sysutil::ask_root_password() {
+                    Some(p) => p,
+                    None => {
+                        set_status(&status, "Annulé (pas de mot de passe).");
+                        return;
+                    }
+                };
+                set_status(&status, "Signature des noyaux installés …");
+                append_log(&logw, "Signature Secure Boot : démarrage.");
+                let tw = tx.clone();
+                std::thread::spawn(move || {
+                    let inst = list_installed();
+                    let mut ok = 0usize;
+                    let mut errs: Vec<String> = Vec::new();
+                    for k in inst {
+                        match install::sign_installed_kernel(&pw, &k.version, k.kind) {
+                            Ok(n) => {
+                                if n > 0 {
+                                    ok += 1;
+                                }
+                                let _ = tw.send(WorkerMsg::Log(format!(
+                                    "{} : {}",
+                                    k.version,
+                                    if n > 0 { "signé" } else { "déjà signé" }
+                                )));
+                            }
+                            Err(e) => errs.push(format!("{} : {}", k.version, e)),
+                        }
+                    }
+                    let msg = if errs.is_empty() {
+                        format!("{} noyau(x) signé(s) ✓", ok)
+                    } else {
+                        format!(
+                            "{} signé(s), {} échec(s)\n{}",
+                            ok,
+                            errs.len(),
+                            errs.join("\n")
+                        )
+                    };
+                    let _ = tw.send(WorkerMsg::Done {
+                        ok: errs.is_empty(),
+                        message: msg,
+                    });
+                });
+            }
+        })
+        .parent(&sb_box)
+        .build();
+    sb_l.add(sign_btn);
+    sb_l.add_spacer(Spacer::vertical_expanding());
+    boot_page_l.add(sb_box);
+    let _ = sb_state_ptr;
+
     tabs.add_tab(Box::new(boot_page), "systemd-boot");
     // Hook de test : ouvre directement un onglet au démarrage, pour cadrer une
     // capture d'écran sans piloter la souris (`SEKM_TAB=3`).
@@ -1919,7 +2098,10 @@ fn build_ui(window: &Rc<RefCell<MainWindow>>, tx: mpsc::Sender<WorkerMsg>) -> Ha
             free_row: free_row_l,
             adv: adv_layouts,
             boot_page: boot_page_l,
+            sb: sb_l,
         },
+        sign_state: sb_state_ptr,
+        sign_dirty: sign_dirty.clone(),
         menubar,
         adv: adv_handles,
         tabs: tabs_ptr,
@@ -2312,6 +2494,57 @@ fn main() {
         std::process::exit(if overall_ok { 0 } else { 1 });
     }
 
+    // Modes signature Secure Boot : --sign-status, --sign-policy, --sign.
+    // `--sign all` couvre tous les noyaux externes installés (le mot de passe
+    // root vient de `SEKM_SUDO_PASS`, comme pour --install).
+    if args.iter().any(|a| a == "--sign-status") {
+        println!("{}", sign::describe_state());
+        println!("politique : {}", sign::read_policy().label());
+        std::process::exit(0);
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--sign-policy") {
+        let v = args.get(pos + 1).cloned().unwrap_or_default();
+        match sign::SignPolicy::parse(&v) {
+            Some(p) => {
+                sign::write_policy(p);
+                println!("politique de signature : {}", p.label());
+                std::process::exit(0);
+            }
+            None => {
+                eprintln!("usage: sekm --sign-policy <auto|always|never>");
+                std::process::exit(2);
+            }
+        }
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--sign") {
+        let what = args.get(pos + 1).cloned().unwrap_or_else(|| "all".into());
+        let pw = std::env::var("SEKM_SUDO_PASS").unwrap_or_default();
+        if pw.is_empty() {
+            eprintln!("SEKM_SUDO_PASS env non définie");
+            std::process::exit(2);
+        }
+        let targets: Vec<_> = list_installed()
+            .into_iter()
+            .filter(|k| what == "all" || k.version == what)
+            .collect();
+        if targets.is_empty() {
+            eprintln!("aucun noyau externe ne correspond à « {} »", what);
+            std::process::exit(2);
+        }
+        let mut ok = true;
+        for k in targets {
+            match install::sign_installed_kernel(&pw, &k.version, k.kind) {
+                Ok(0) => println!("{} déjà signé, rien à faire", k.version),
+                Ok(_) => println!("{} signé", k.version),
+                Err(e) => {
+                    eprintln!("{} : {}", k.version, e);
+                    ok = false;
+                }
+            }
+        }
+        std::process::exit(if ok { 0 } else { 1 });
+    }
+
     let app = Application::new();
     // Icône de fenêtre (tux + clé à molette) — chargée du PNG, si trouvé.
     if let Some(p) = find_logo() {
@@ -2374,11 +2607,18 @@ fn main() {
             let adv_base_note = h.adv.base_note;
             let last_base_note = std::cell::RefCell::new(String::new());
             let tabs_ptr = h.tabs;
+            let sign_state = h.sign_state;
+            let sign_dirty = Arc::clone(&h.sign_dirty);
             let last_tab = std::cell::Cell::new(unsafe {
                 qtrs::ffi::QTabWidget_currentIndex(tabs_ptr)
             });
             let rx: mpsc::Receiver<WorkerMsg> = rx;
             move || {
+                // Boutons « sbsigntools » / « créer la clé » : relire l'état
+                // réel (sbsign présent ? clé présente ?) après l'action.
+                if sign_dirty.swap(false, Ordering::Relaxed) {
+                    set_label_text(sign_state, &sign::describe_state());
+                }
                 // La hauteur du TabWidget suit l'onglet affiché (voir
                 // `apply_tab_height`) : Qt fige sinon celle du plus grand.
                 // Note de la base : une seule explication visible, celle de la

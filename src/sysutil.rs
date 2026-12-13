@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 /// Lier un chemin absolu de l'utilisateur.
-fn home_dir() -> PathBuf {
+pub fn home_dir() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/root".to_string()))
 }
 
@@ -271,6 +271,27 @@ pub fn legacy_kernel_suffix(name: &str) -> String {
         return v[i..].to_string();
     }
     String::new()
+}
+
+/// Vrai si `name` contient `kver` en « jeton » entier : les caractères juste
+/// avant et juste après la correspondance ne doivent pas être alphanumériques,
+/// et celui juste après ne doit pas non plus être `-`.
+///
+/// Le garde « après » protège la variante EAC : supprimer le CachyOS
+/// `7.3.7-2-cachyos` ne doit JAMAIS toucher `kernel-7.3.7-2-cachyos-eac` (le
+/// `-` qui suit la version triche). Le garde « avant » rejette une version
+/// embarquée dans un nombre plus long (`7.3.0-4-cachyos` trouvée dans
+/// `kernel-17.3.0-4-cachyos`) ; `-` et `.` restent des préfixes légitimes
+/// (`ext-<kver>.conf`, `cachyos-<kver>.conf`, `kernel-cachyos.<kver>` —
+/// l'ancien outil `cachy-kernel-manager` employait ces conventions).
+pub fn mentions_kernel_version(name: &str, kver: &str) -> bool {
+    let b = name.as_bytes();
+    name.match_indices(kver).any(|(i, _)| {
+        let end = i + kver.len();
+        let after_ok = end == b.len() || !(b[end].is_ascii_alphanumeric() || b[end] == b'-');
+        let before_ok = i == 0 || !b[i - 1].is_ascii_alphanumeric();
+        after_ok && before_ok
+    })
 }
 
 /// Devine le type du noyau à partir de son nom de dossier modules (repli
@@ -935,5 +956,27 @@ mod tests {
         forget_install("7.2.11-zen1-1-zen");
         assert!(read_registry().is_empty());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn mentions_kernel_version_whole_token() {
+        // Nommages courants (ext-) et legacy (cachy-kernel-manager).
+        assert!(mentions_kernel_version("kernel-7.3.0-4-cachyos", "7.3.0-4-cachyos"));
+        assert!(mentions_kernel_version("initrd-7.3.0-4-cachyos", "7.3.0-4-cachyos"));
+        assert!(mentions_kernel_version("ext-7.3.0-4-cachyos.conf", "7.3.0-4-cachyos"));
+        assert!(mentions_kernel_version("kernel-cachyos.7.3.0-4-cachyos", "7.3.0-4-cachyos"));
+        assert!(mentions_kernel_version("initrd-cachyos.7.3.0-4-cachyos", "7.3.0-4-cachyos"));
+        assert!(mentions_kernel_version("cachyos-7.3.0-4-cachyos.conf", "7.3.0-4-cachyos"));
+        assert!(mentions_kernel_version("7.3.0-4-cachyos", "7.3.0-4-cachyos"));
+        // Garde EAC : supprimer la variante simple ne doit JAMAIS toucher -eac.
+        assert!(!mentions_kernel_version("kernel-7.3.7-2-cachyos-eac", "7.3.7-2-cachyos"));
+        assert!(!mentions_kernel_version("ext-7.3.7-2-cachyos-eac.conf", "7.3.7-2-cachyos"));
+        // Inversement, la version EAC ne matche que ses propres fichiers.
+        assert!(mentions_kernel_version("kernel-7.3.7-2-cachyos-eac", "7.3.7-2-cachyos-eac"));
+        assert!(!mentions_kernel_version("kernel-7.3.7-2-cachyos", "7.3.7-2-cachyos-eac"));
+        // Garde du caractère avant : version embarquée dans un nombre plus long.
+        assert!(!mentions_kernel_version("kernel-17.3.0-4-cachyos", "7.3.0-4-cachyos"));
+        // Autre version : pas de correspondance.
+        assert!(!mentions_kernel_version("kernel-7.3.1-1-cachyos", "7.3.0-4-cachyos"));
     }
 }
